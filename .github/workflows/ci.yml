@@ -1,0 +1,167 @@
+# GitHub Actions CI for esptoolgen.
+#
+# 1. check:      rustfmt, clippy and unit tests.
+# 2. build:      release binaries for Linux x86_64, Linux arm64 and macOS arm64,
+#                all cross-built on one Ubuntu runner with Zig (cargo-zigbuild).
+#                Same approach as .gitlab-ci.yml, so both CIs ship equivalent binaries
+#                (Linux builds need glibc 2.30+).
+# 3. smoke-test: downloads each binary onto a real machine of that type (incl. an
+#                Apple Silicon Mac and an arm64 Linux runner) and runs it on a
+#                small dummy bundle, as a directory and as a zip.
+
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.95"
+  ZIG_VERSION: "0.17.1"
+  CARGO_ZIGBUILD_VERSION: "0.24.1"
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    name: fmt, clippy, test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt,clippy
+          rustup default "$RUST_VERSION"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: check-${{ runner.os }}-rust${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  build:
+    name: build ${{ matrix.artifact }}
+    needs: check
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            artifact: esptoolgen-x86_64-linux
+          - target: aarch64-unknown-linux-gnu
+            artifact: esptoolgen-aarch64-linux
+          - target: aarch64-apple-darwin
+            artifact: esptoolgen-aarch64-macos
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust ${{ env.RUST_VERSION }} + ${{ matrix.target }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal -t "${{ matrix.target }}"
+          rustup default "$RUST_VERSION"
+
+      # Zig is the C compiler and linker for the cross builds. The only C code is
+      # ring; TLS roots come from webpki-roots, so macOS needs no Apple SDK.
+      # Zig also ad-hoc signs the macOS binary, which Apple Silicon requires.
+      - name: Install Zig ${{ env.ZIG_VERSION }} + cargo-zigbuild ${{ env.CARGO_ZIGBUILD_VERSION }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install -q "ziglang==$ZIG_VERSION" "cargo-zigbuild==$CARGO_ZIGBUILD_VERSION"
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: build-${{ matrix.target }}-rust${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build
+        run: cargo zigbuild --release --locked --target "${{ matrix.target }}"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/esptoolgen" "dist/${{ matrix.artifact }}"
+          file "dist/${{ matrix.artifact }}"
+          cd dist && sha256sum "${{ matrix.artifact }}" > "${{ matrix.artifact }}.sha256"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+          if-no-files-found: error
+
+  smoke-test:
+    name: run ${{ matrix.artifact }} on ${{ matrix.runner }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 = oldest glibc we want to support (2.35).
+          - runner: ubuntu-22.04
+            artifact: esptoolgen-x86_64-linux
+          - runner: ubuntu-22.04-arm
+            artifact: esptoolgen-aarch64-linux
+          # macos-latest is Apple Silicon (arm64).
+          - runner: macos-latest
+            artifact: esptoolgen-aarch64-macos
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.artifact }}
+
+      - name: Verify checksum
+        run: shasum -a 256 -c "${{ matrix.artifact }}.sha256"
+
+      - name: Run on a dummy bundle (directory and zip)
+        env:
+          BIN: ${{ matrix.artifact }}
+        run: |
+          set -eux
+          chmod +x "$BIN"
+          "./$BIN" --version
+
+          # Minimal ESP-IDF-style package; flasher_args.json is nested on purpose.
+          mkdir -p pkg/artifact/build
+          printf 'dummy app image' > pkg/artifact/build/app.bin
+          cat > pkg/artifact/build/flasher_args.json <<'EOF'
+          {
+            "flash_settings": { "flash_mode": "dio", "flash_size": "4MB", "flash_freq": "80m" },
+            "flash_files": { "0x10000": "app.bin" },
+            "app": { "offset": "0x10000", "file": "app.bin", "encrypted": "false" },
+            "extra_esptool_args": { "chip": "esp32s3", "before": "default-reset", "after": "hard-reset" }
+          }
+          EOF
+
+          "./$BIN" pkg -o from-dir.html
+          (cd pkg && zip -qr ../pkg.zip .)
+          "./$BIN" pkg.zip -o from-zip.html
+
+          for f in from-dir.html from-zip.html; do
+            test -s "$f"
+            grep -q '"chip":"esp32s3"' "$f"
+          done

@@ -56,29 +56,18 @@ test:
   script:
     - cargo test --locked
 
-# Native build on the runner: Linux x86_64 (needs glibc 2.34+).
-build:linux-x86_64:
-  stage: build
-  script:
-    - cargo build --release --locked
-    - mkdir -p dist
-    - cp target/release/esptoolgen dist/esptoolgen-x86_64-linux
-    - ./dist/esptoolgen-x86_64-linux --version
-    - cd dist && sha256sum esptoolgen-x86_64-linux > esptoolgen-x86_64-linux.sha256
-  artifacts:
-    name: "esptoolgen-x86_64-linux-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}"
-    paths:
-      - dist/
-
-# Cross builds on the same x86_64 runner, using Zig as the C compiler and linker
-# (cargo-zigbuild). The only C code is ring; TLS roots come from webpki-roots,
-# so the macOS build needs no Apple SDK or frameworks. Zig ad-hoc signs the
-# macOS binary, which Apple Silicon requires before it will run anything.
-build:cross:
+# All three targets are built on the x86_64 runner with Zig as the C compiler
+# and linker (cargo-zigbuild), same as the GitHub workflow. The only C code is
+# ring; TLS roots come from webpki-roots, so the macOS build needs no Apple SDK
+# or frameworks. Zig ad-hoc signs the macOS binary, which Apple Silicon requires
+# before it will run anything. Linux builds need glibc 2.30+.
+build:
   stage: build
   parallel:
     matrix:
-      - TARGET: aarch64-unknown-linux-gnu   # needs glibc 2.30+
+      - TARGET: x86_64-unknown-linux-gnu
+        ARTIFACT: esptoolgen-x86_64-linux
+      - TARGET: aarch64-unknown-linux-gnu
         ARTIFACT: esptoolgen-aarch64-linux
       - TARGET: aarch64-apple-darwin
         ARTIFACT: esptoolgen-aarch64-macos
@@ -111,6 +100,8 @@ build:cross:
     - mkdir -p dist
     - cp "target/$TARGET/release/esptoolgen" "dist/$ARTIFACT"
     - file "dist/$ARTIFACT"
+    # The runner can only execute the x86_64 binary.
+    - if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then "./dist/$ARTIFACT" --version; fi
     - cd dist && sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
   artifacts:
     name: "${ARTIFACT}-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}"
