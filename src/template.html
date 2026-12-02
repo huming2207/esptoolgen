@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<!--{{XTERM_CSS}}-->
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1d212a; --border: #2a2f3a;
+    --text: #e6e8ee; --muted: #8b93a7; --accent: #e7352c; --accent2: #ff6a5f;
+    --ok: #3fb950; --warn: #d29922; --err: #f85149; --info: #58a6ff;
+    --mono: ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  header {
+    padding: 16px 24px; border-bottom: 1px solid var(--border);
+    display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline;
+  }
+  header h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: .2px; }
+  header .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+  header .meta b { color: var(--text); font-weight: 500; }
+  main { flex: 1; display: grid; grid-template-columns: minmax(340px, 480px) 1fr; gap: 16px; padding: 16px 24px 24px; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .row + .row { margin-top: 10px; }
+  button {
+    font: inherit; font-weight: 550; color: var(--text); background: var(--panel2);
+    border: 1px solid var(--border); border-radius: 7px; padding: 7px 14px; cursor: pointer;
+    transition: background .12s, border-color .12s, opacity .12s;
+  }
+  button:hover:not(:disabled) { border-color: #444b5a; background: #242935; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent2); border-color: var(--accent2); }
+  button.danger { color: var(--err); }
+  button.grow { flex: 1; }
+  select, input[type=number] {
+    font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 8px;
+  }
+  label.chk { display: flex; gap: 8px; align-items: center; color: var(--muted); cursor: pointer; user-select: none; }
+  label.chk input { accent-color: var(--accent); }
+  .field { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .status { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
+  .status dt { color: var(--muted); }
+  .status dd { margin: 0; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; font-family: system-ui, sans-serif; }
+  .pill.idle { background: #2a2f3a; color: var(--muted); }
+  .pill.boot { background: rgba(88,166,255,.15); color: var(--info); }
+  .pill.mon { background: rgba(63,185,80,.15); color: var(--ok); }
+  .pill.busy { background: rgba(210,153,34,.15); color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 4px 8px 6px; border-bottom: 1px solid var(--border); }
+  td { padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  tr:last-child td { border-bottom: 0; }
+  td.mono, .mono { font-family: var(--mono); font-size: 12.5px; }
+  .sha { font-family: var(--mono); font-size: 11.5px; color: var(--muted); word-break: break-all; }
+  .role { color: var(--muted); font-size: 12px; }
+  .badge { font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+  .badge.ok { color: var(--ok); } .badge.bad { color: var(--err); } .badge.pending { color: var(--muted); }
+  .bar { height: 4px; background: var(--panel2); border-radius: 2px; overflow: hidden; margin-top: 6px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+  .bar.done > i { background: var(--ok); }
+  #overall { height: 8px; margin: 12px 0 2px; border-radius: 4px; }
+  #overallText { font-size: 12px; color: var(--muted); font-family: var(--mono); min-height: 1.4em; }
+  .term-panel { display: flex; flex-direction: column; min-height: 420px; flex: 1; }
+  .term-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .term-head h2 { margin: 0; }
+  #terminal { flex: 1; min-height: 340px; background: #0b0d10; border-radius: 6px; padding: 6px; border: 1px solid var(--border); overflow: hidden; }
+  .banner { padding: 12px 16px; border-radius: 8px; margin: 16px 24px 0; font-weight: 500; }
+  .banner.err { background: rgba(248,81,73,.12); border: 1px solid rgba(248,81,73,.4); color: #ffb3ad; }
+  .banner.warn { background: rgba(210,153,34,.12); border: 1px solid rgba(210,153,34,.4); color: #f0c674; }
+  .hidden { display: none !important; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 24px 16px; }
+  footer code { font-family: var(--mono); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">{{TITLE}}</h1>
+  <div class="meta" id="meta"></div>
+</header>
+<div id="banner" class="banner hidden"></div>
+
+<main>
+  <div class="col">
+    <section class="panel">
+      <h2>Device</h2>
+      <dl class="status">
+        <dt>State</dt><dd><span id="stState" class="pill idle">disconnected</span></dd>
+        <dt>Port</dt><dd id="stPort">—</dd>
+        <dt>Chip</dt><dd id="stChip">—</dd>
+        <dt>Target</dt><dd id="stTarget">—</dd>
+      </dl>
+      <div class="row" style="margin-top:14px">
+        <button id="btnConnect" class="primary grow">Connect</button>
+        <button id="btnDisconnect" class="grow">Disconnect</button>
+        <button id="btnReset" title="Hard-reset the chip via RTS">Reset</button>
+      </div>
+      <div class="row">
+        <label class="field">Flash baud
+          <select id="selBaud"></select>
+        </label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Program</h2>
+      <div class="row">
+        <button id="btnFlash" class="primary grow">Flash firmware</button>
+        <button id="btnErase" class="danger" title="Erase the whole flash chip">Erase flash</button>
+      </div>
+      <div class="row" style="flex-direction:column;align-items:flex-start;gap:6px;margin-top:12px">
+        <label class="chk"><input type="checkbox" id="chkEraseAll"> Erase entire flash before writing</label>
+        <label class="chk"><input type="checkbox" id="chkReset" checked> Reset device when done</label>
+        <label class="chk"><input type="checkbox" id="chkMonitor" checked> Open serial monitor after flashing</label>
+      </div>
+      <div class="bar" id="overall"><i></i></div>
+      <div id="overallText"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Images</h2>
+      <table>
+        <thead><tr><th></th><th>Offset</th><th>File</th><th style="text-align:right">Size</th></tr></thead>
+        <tbody id="images"></tbody>
+      </table>
+      <div class="hint">SHA-256 of each embedded image is re-checked in the browser before anything is written.</div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel term-panel">
+      <div class="term-head">
+        <h2>Console</h2>
+        <div class="row" style="margin:0">
+          <label class="field">Baud
+            <select id="selMonBaud"></select>
+          </label>
+          <button id="btnMonitor">Start monitor</button>
+          <button id="btnClear">Clear</button>
+          <button id="btnSaveLog" title="Download the console contents as a text file">Save log</button>
+        </div>
+      </div>
+      <div id="terminal"></div>
+    </section>
+  </div>
+</main>
+<footer id="footer"></footer>
+
+<script type="application/json" id="libs">{{LIBS_JSON}}</script>
+<script type="application/json" id="manifest">{{MANIFEST_JSON}}</script>
+
+<script type="module">
+// ======================================================================================
+// Bootstrapping
+// ======================================================================================
+const M = JSON.parse(document.getElementById("manifest").textContent);
+const LIBS = JSON.parse(document.getElementById("libs").textContent);
+const $ = (id) => document.getElementById(id);
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function loadModule(spec) {
+  if (spec.url) return import(spec.url);
+  const src = new TextDecoder().decode(b64ToBytes(spec.b64));
+  const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+  try {
+    return await import(url);
+  } catch (e) {
+    // Fallback for contexts that refuse blob: module URLs.
+    return import("data:text/javascript;base64," + spec.b64);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function showBanner(kind, html) {
+  const b = $("banner");
+  b.className = "banner " + kind;
+  b.innerHTML = html;
+}
+
+let esptool, Terminal, FitAddon;
+try {
+  [esptool, { Terminal }, { FitAddon }] = await Promise.all([
+    loadModule(LIBS.esptool), loadModule(LIBS.xterm), loadModule(LIBS.fit),
+  ]);
+} catch (e) {
+  showBanner("err", "Failed to load esptool-js / xterm.js: " + escapeHtml(String(e)) +
+    "<br>If you are offline, regenerate this page with <code>--bundle</code>.");
+  throw e;
+}
+const { ESPLoader, Transport } = esptool;
+
+// ======================================================================================
+// Helpers
+// ======================================================================================
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hex = (n, w = 8) => "0x" + n.toString(16).padStart(w, "0");
+function fmtSize(n) {
+  if (n >= 1048576) return (n / 1048576).toFixed(2) + " MiB";
+  if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
+  return n + " B";
+}
+const toHexStr = (buf) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("");
+const normChip = (s) => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+/** "esp32s3" -> "ESP32-S3" (the spelling esptool-js reports). */
+const prettyChip = (s) => { const u = String(s || "").toUpperCase(); const m = u.match(/^(ESP32)-?([A-Z]+\d*)$/); return m ? `${m[1]}-${m[2]}` : u; };
+const TARGET = M.chip ? prettyChip(M.chip) : null;
+
+/** MD5 (RFC 1321) — esptool-js uses it to verify each region after writing. */
+const MD5_K = new Uint32Array(64).map((_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296));
+const MD5_S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+function md5(bytes) {
+  const len = bytes.length;
+  const padLen = (((len + 8) >>> 6) + 1) << 6;
+  const buf = new Uint8Array(padLen);
+  buf.set(bytes);
+  buf[len] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(padLen - 8, (len << 3) >>> 0, true);
+  dv.setUint32(padLen - 4, Math.floor(len / 0x20000000), true);
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  const W = new Uint32Array(16);
+  for (let off = 0; off < padLen; off += 64) {
+    for (let j = 0; j < 16; j++) W[j] = dv.getUint32(off + j * 4, true);
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) & 15; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) & 15; }
+      else { F = C ^ (B | ~D); g = (7 * i) & 15; }
+      F = (F + A + MD5_K[i] + W[g]) >>> 0;
+      const s = MD5_S[((i >> 4) << 2) | (i & 3)];
+      A = D; D = C; C = B;
+      B = (B + ((F << s) | (F >>> (32 - s)))) >>> 0;
+    }
+    a0 = (a0 + A) >>> 0; b0 = (b0 + B) >>> 0; c0 = (c0 + C) >>> 0; d0 = (d0 + D) >>> 0;
+  }
+  const out = new DataView(new ArrayBuffer(16));
+  [a0, b0, c0, d0].forEach((v, i) => out.setUint32(i * 4, v, true));
+  return toHexStr(out.buffer);
+}
+
+// ======================================================================================
+// Header / static info
+// ======================================================================================
+{
+  const meta = [];
+  if (M.app) {
+    if (M.app.project) meta.push(["Project", M.app.project]);
+    if (M.app.version) meta.push(["Version", M.app.version]);
+    if (M.app.idfVersion) meta.push(["ESP-IDF", M.app.idfVersion]);
+    if (M.app.buildDate) meta.push(["Built", `${M.app.buildDate} ${M.app.buildTime}`.trim()]);
+  }
+  meta.push(["Chip", TARGET || "any"]);
+  meta.push(["Flash", `${M.flashSize} · ${M.flashMode} · ${M.flashFreq}`]);
+  $("meta").innerHTML = meta.map(([k, v]) => `<span>${escapeHtml(k)} <b>${escapeHtml(v)}</b></span>`).join("");
+  $("stTarget").textContent = (TARGET || "any chip") + ` · ${M.flashSize} ${M.flashMode} @ ${M.flashFreq}`;
+  const gen = new Date(M.generatedAt * 1000).toLocaleString();
+  $("footer").innerHTML = `Package <code>${escapeHtml(M.packageName)}</code> · generated ${escapeHtml(gen)} by ${escapeHtml(M.generator)} · esptool-js + xterm.js · requires Chrome/Edge (Web Serial)`;
+
+  const bauds = [115200, 230400, 460800, 921600, 1500000, 2000000];
+  const fill = (sel, list, def) => {
+    if (!list.includes(def)) list = [...list, def].sort((a, b) => a - b);
+    sel.innerHTML = list.map((b) => `<option value="${b}"${b === def ? " selected" : ""}>${b}</option>`).join("");
+  };
+  fill($("selBaud"), bauds, M.defaultBaud);
+  fill($("selMonBaud"), [9600, 19200, 38400, 57600, 74880, 115200, 230400, 460800, 921600], M.monitorBaud);
+}
+
+// Decode images and lay out the table.
+const images = M.images.map((img, i) => ({ ...img, data: undefined, idx: i, bytes: b64ToBytes(img.data), verified: null }));
+for (const img of M.images) delete img.data; // free the base64 copies
+$("images").innerHTML = images.map((img) => `
+  <tr>
+    <td><input type="checkbox" class="imgSel" data-idx="${img.idx}" checked title="Include this image"></td>
+    <td class="mono">${hex(img.offset, 5)}</td>
+    <td>
+      <div class="mono">${escapeHtml(img.path)} ${img.role ? `<span class="role">· ${escapeHtml(img.role)}</span>` : ""}${img.encrypted ? ` <span class="badge bad">encrypted</span>` : ""}</div>
+      <div class="sha" title="SHA-256">${img.sha256} <span class="badge pending" id="ver${img.idx}">checking…</span></div>
+      <div class="bar" id="bar${img.idx}"><i></i></div>
+    </td>
+    <td class="mono" style="text-align:right;white-space:nowrap">${fmtSize(img.size)}</td>
+  </tr>`).join("");
+
+async function verifyImages() {
+  if (!globalThis.crypto?.subtle) {
+    for (const img of images) {
+      img.verified = false;
+      const el = $("ver" + img.idx);
+      el.className = "badge bad"; el.textContent = "cannot verify (insecure context)";
+    }
+    return false;
+  }
+  let allOk = true;
+  for (const img of images) {
+    const got = toHexStr(await crypto.subtle.digest("SHA-256", img.bytes));
+    img.verified = got === img.sha256 && img.bytes.length === img.size;
+    allOk &&= img.verified;
+    const el = $("ver" + img.idx);
+    el.className = "badge " + (img.verified ? "ok" : "bad");
+    el.textContent = img.verified ? "✓ verified" : `✗ MISMATCH (${got.slice(0, 16)}…)`;
+  }
+  return allOk;
+}
+
+// ======================================================================================
+// Terminal
+// ======================================================================================
+const term = new Terminal({
+  convertEol: true,
+  cursorBlink: true,
+  scrollback: 20000,
+  fontFamily: 'ui-monospace, "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace',
+  fontSize: 13,
+  theme: { background: "#0b0d10", foreground: "#d6dae3", cursor: "#e7352c", selectionBackground: "#3a4256" },
+});
+const fit = new FitAddon();
+term.loadAddon(fit);
+term.open($("terminal"));
+const refit = () => { try { fit.fit(); } catch {} };
+new ResizeObserver(refit).observe($("terminal"));
+refit();
+
+const C = { info: "\x1b[36m", ok: "\x1b[32m", warn: "\x1b[33m", err: "\x1b[31m", dim: "\x1b[90m", reset: "\x1b[0m" };
+const say = (msg, color = "info") => term.writeln(`${C[color]}${msg}${C.reset}`);
+const loaderTerminal = {
+  clean() {},
+  writeLine(d) { term.writeln(C.dim + d + C.reset); },
+  write(d) { term.write(C.dim + d + C.reset); },
+};
+
+// ======================================================================================
+// Serial state machine:  idle  ->  bootloader (stub running)  /  monitor (app console)
+// ======================================================================================
+const state = {
+  mode: "idle",     // "idle" | "bootloader" | "monitor"
+  busy: false,
+  port: null,       // SerialPort the user picked
+  portInfo: null,   // {usbVendorId, usbProductId} for re-finding it after USB re-enumeration
+  transport: null,
+  loader: null,
+  chip: null,
+  monitorStop: false,
+  monitorTask: null,
+  imagesOk: false,
+};
+
+function updateUI() {
+  const { mode, busy } = state;
+  const serial = "serial" in navigator;
+  const pill = $("stState");
+  const label = busy ? "busy" : { idle: "disconnected", bootloader: "bootloader", monitor: "monitoring" }[mode];
+  pill.textContent = label;
+  pill.className = "pill " + (busy ? "busy" : { idle: "idle", bootloader: "boot", monitor: "mon" }[mode]);
+  $("btnConnect").disabled = !serial || busy || mode === "bootloader";
+  $("btnConnect").textContent = mode === "monitor" ? "Enter bootloader" : "Connect";
+  $("btnDisconnect").disabled = busy || mode === "idle";
+  $("btnReset").disabled = busy || mode === "idle";
+  $("btnFlash").disabled = !serial || busy || !state.imagesOk || selectedImages().length === 0;
+  $("btnErase").disabled = !serial || busy;
+  $("btnMonitor").disabled = !serial || busy;
+  $("btnMonitor").textContent = mode === "monitor" ? "Stop monitor" : "Start monitor";
+  $("selBaud").disabled = busy || mode === "bootloader";
+  $("selMonBaud").disabled = busy || mode === "monitor";
+  if (state.port) {
+    const i = state.portInfo || {};
+    $("stPort").textContent = i.usbVendorId != null
+      ? `USB ${i.usbVendorId.toString(16).padStart(4, "0")}:${(i.usbProductId ?? 0).toString(16).padStart(4, "0")}`
+      : "serial port";
+  } else {
+    $("stPort").textContent = "—";
+  }
+  $("stChip").textContent = state.chip || "—";
+}
+
+function selectedImages() {
+  return [...document.querySelectorAll(".imgSel")].filter((c) => c.checked).map((c) => images[+c.dataset.idx]);
+}
+document.querySelectorAll(".imgSel").forEach((c) => c.addEventListener("change", updateUI));
+
+/** Run one user action exclusively, reporting errors to the console. */
+async function action(fn) {
+  if (state.busy) return;
+  state.busy = true;
+  updateUI();
+  try {
+    await fn();
+  } catch (e) {
+    console.error(e);
+    if (e?.name === "NotFoundError") say("No port selected.", "warn");
+    else say("Error: " + (e?.message || e), "err");
+  } finally {
+    state.busy = false;
+    updateUI();
+  }
+}
+
+async function pickPort() {
+  if (state.port) return state.port;
+  const port = await navigator.serial.requestPort();
+  state.port = port;
+  state.portInfo = port.getInfo();
+  updateUI();
+  return port;
+}
+
+async function closeTransport() {
+  const t = state.transport;
+  state.transport = null;
+  state.loader = null;
+  if (!t) return;
+  try { await t.disconnect(); } catch (e) { console.warn("disconnect:", e); }
+}
+
+/** After a reset the USB device may re-enumerate (native USB / USB-Serial-JTAG): find it again. */
+async function reacquirePort(timeoutMs = 8000, abort = () => false) {
+  const info = state.portInfo || {};
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (abort()) return false;
+    const ports = await navigator.serial.getPorts();
+    const candidates = ports.filter((p) => {
+      const pi = p.getInfo();
+      return info.usbVendorId == null || (pi.usbVendorId === info.usbVendorId && pi.usbProductId === info.usbProductId);
+    });
+    // Prefer the original object, then anything else that matches.
+    candidates.sort((a, b) => (b === state.port) - (a === state.port));
+    for (const p of candidates) {
+      if (p.readable) continue; // already open
+      const t = new Transport(p, false);
+      try {
+        await t.connect(+$("selMonBaud").value);
+        if (abort()) { try { await t.disconnect(); } catch {} return false; }
+        state.port = p;
+        state.portInfo = p.getInfo();
+        state.transport = t;
+        return true;
+      } catch { /* not ready yet */ }
+    }
+    await sleep(300);
+  }
+  return false;
+}
+
+async function enterBootloader() {
+  if (state.mode === "bootloader" && state.loader) return;
+  if (state.mode === "monitor") await stopMonitor();
+  await pickPort();
+  const baudrate = +$("selBaud").value;
+  say(`Connecting at ${baudrate} baud (reset: ${M.before})…`);
+  const transport = new Transport(state.port, false);
+  const loader = new ESPLoader({ transport, baudrate, terminal: loaderTerminal, debugLogging: false });
+  state.transport = transport;
+  state.loader = loader;
+  try {
+    await loader.main(M.before);
+  } catch (e) {
+    await closeTransport();
+    state.mode = "idle";
+    throw new Error((e?.message || e) + " — hold BOOT, tap RESET, release BOOT and try again.");
+  }
+  state.mode = "bootloader";
+  state.chip = loader.chip?.CHIP_NAME || "unknown";
+  say(`Connected to ${state.chip}.`, "ok");
+  if (M.chip && normChip(M.chip) !== normChip(state.chip)) {
+    say(`Warning: this firmware targets ${TARGET}, but the device is ${state.chip}.`, "warn");
+  }
+}
+
+async function hardResetToApp() {
+  if (state.mode === "bootloader" && state.loader) {
+    say("Resetting chip…");
+    await state.loader.after("hard_reset");
+  } else if (state.port?.readable) {
+    // EN low (RTS asserted) with IO0 high (DTR released), then release EN.
+    await state.port.setSignals({ dataTerminalReady: false, requestToSend: true });
+    await sleep(100);
+    await state.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+  }
+}
+
+// ---------------------------------------------------------------------------------------
+// Monitor
+// ---------------------------------------------------------------------------------------
+const encoder = new TextEncoder();
+term.onData(async (s) => {
+  if (state.mode !== "monitor" || !state.port?.writable) return;
+  const w = state.port.writable.getWriter();
+  try { await w.write(encoder.encode(s)); } catch (e) { console.warn(e); } finally { w.releaseLock(); }
+});
+
+async function startMonitor({ reset = false } = {}) {
+  if (state.mode === "monitor") return;
+  if (state.mode === "bootloader") {
+    // The flasher stub is running at the flashing baud rate — reboot into the app.
+    await hardResetToApp();
+    await closeTransport();
+    state.mode = "idle";
+    reset = false;
+  }
+  await pickPort();
+  const baud = +$("selMonBaud").value;
+  const t = new Transport(state.port, false);
+  try {
+    await t.connect(baud);
+    state.transport = t;
+  } catch {
+    say("Waiting for the serial port to come back…", "dim");
+    if (!(await reacquirePort())) throw new Error("Could not open the serial port. Reconnect the device and try again.");
+  }
+  try { await state.port.setSignals({ dataTerminalReady: false, requestToSend: false }); } catch {}
+  state.mode = "monitor";
+  state.monitorStop = false;
+  say(`── Serial monitor @ ${baud} baud (type to send) ──`, "ok");
+  if (reset) await hardResetToApp();
+  state.monitorTask = monitorLoop();
+  updateUI();
+}
+
+async function monitorLoop() {
+  while (!state.monitorStop && state.transport) {
+    await state.transport.rawRead((data) => term.write(data), () => state.monitorStop);
+    if (state.monitorStop) break;
+    // The stream ended without us asking: device reset/unplugged. Try to follow it.
+    say("\r\n── Port lost, waiting for device… ──", "warn");
+    await closeTransport();
+    if (await reacquirePort(15000, () => state.monitorStop)) {
+      say("── Reconnected ──", "ok");
+    } else if (!state.monitorStop) {
+      say("── Device did not come back; monitor stopped ──", "err");
+      state.mode = "idle";
+      state.chip = null;
+      updateUI();
+      break;
+    }
+  }
+}
+
+async function stopMonitor() {
+  if (state.mode !== "monitor") return;
+  state.monitorStop = true;
+  await closeTransport();
+  try { await state.monitorTask; } catch {}
+  state.monitorTask = null;
+  state.mode = "idle";
+  say("── Monitor stopped ──", "dim");
+}
+
+// ---------------------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------------------
+function setProgress(el, frac, done = false) {
+  el.querySelector("i").style.width = (Math.max(0, Math.min(1, frac)) * 100).toFixed(1) + "%";
+  el.classList.toggle("done", done);
+}
+
+async function doFlash() {
+  const sel = selectedImages();
+  if (!sel.length) return;
+  if (!(await verifyImages())) throw new Error("SHA-256 verification failed; refusing to flash.");
+  if (sel.some((i) => i.encrypted) &&
+      !confirm("Some images are marked as encrypted in flasher_args.json. esptool-js writes them as-is (no on-the-fly encryption). Continue?")) return;
+
+  await enterBootloader();
+  if (M.chip && normChip(M.chip) !== normChip(state.chip) &&
+      !confirm(`This firmware is built for ${TARGET} but the connected chip is ${state.chip}.\n\nFlash anyway?`)) {
+    say("Flashing cancelled.", "warn");
+    return;
+  }
+
+  const total = sel.reduce((a, i) => a + i.size, 0);
+  const doneBytes = new Array(sel.length).fill(0);
+  images.forEach((i) => setProgress($("bar" + i.idx), 0));
+  setProgress($("overall"), 0);
+  const t0 = performance.now();
+  say(`Writing ${sel.length} image(s), ${fmtSize(total)}${$("chkEraseAll").checked ? " (erasing entire flash first)" : ""}…`);
+
+  await state.loader.writeFlash({
+    fileArray: sel.map((i) => ({ data: i.bytes, address: i.offset })),
+    flashMode: M.flashMode || "keep",
+    flashFreq: M.flashFreq || "keep",
+    flashSize: M.flashSize || "keep",
+    eraseAll: $("chkEraseAll").checked,
+    compress: true,
+    reportProgress: (fileIndex, written, fileTotal) => {
+      const img = sel[fileIndex];
+      const frac = fileTotal ? written / fileTotal : 1;
+      doneBytes[fileIndex] = frac * img.size;
+      setProgress($("bar" + img.idx), frac, frac >= 1);
+      const all = doneBytes.reduce((a, b) => a + b, 0) / total;
+      setProgress($("overall"), all, all >= 1);
+      $("overallText").textContent = `${img.path}: ${Math.floor(frac * 100)}%  ·  overall ${Math.floor(all * 100)}%`;
+    },
+    calculateMD5Hash: md5,
+  });
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  setProgress($("overall"), 1, true);
+  $("overallText").textContent = `Done in ${secs}s — all regions verified by MD5.`;
+  say(`Flashing complete in ${secs}s.`, "ok");
+
+  if ($("chkReset").checked) {
+    await hardResetToApp();
+    await closeTransport();
+    state.mode = "idle";
+    if ($("chkMonitor").checked) {
+      await sleep(200);
+      await startMonitor({ reset: false });
+    }
+  }
+}
+
+async function doErase() {
+  if (!confirm("Erase the ENTIRE flash chip? This wipes the firmware and all stored data (NVS, filesystems).")) return;
+  await enterBootloader();
+  say("Erasing flash (this can take a while)…", "warn");
+  const t0 = performance.now();
+  setProgress($("overall"), 0);
+  $("overallText").textContent = "Erasing…";
+  await state.loader.eraseFlash();
+  const secs = ((performance.now() - t0) / 1000).toFixed(1);
+  setProgress($("overall"), 1, true);
+  $("overallText").textContent = `Flash erased in ${secs}s.`;
+  say(`Flash erased in ${secs}s.`, "ok");
+}
+
+async function doDisconnect() {
+  if (state.mode === "monitor") await stopMonitor();
+  await closeTransport();
+  state.mode = "idle";
+  state.chip = null;
+  state.port = null;   // next Connect asks for a port again
+  state.portInfo = null;
+  say("Disconnected.", "dim");
+}
+
+async function doReset() {
+  if (state.mode === "bootloader") {
+    await hardResetToApp();
+    await closeTransport();
+    state.mode = "idle";
+    say("Chip reset into application. Start the monitor to see its output.", "dim");
+  } else if (state.mode === "monitor") {
+    say("── Reset ──", "dim");
+    await hardResetToApp();
+  }
+}
+
+$("btnConnect").onclick = () => action(enterBootloader);
+$("btnDisconnect").onclick = () => action(doDisconnect);
+$("btnReset").onclick = () => action(doReset);
+$("btnFlash").onclick = () => action(doFlash);
+$("btnErase").onclick = () => action(doErase);
+$("btnMonitor").onclick = () => action(() => (state.mode === "monitor" ? stopMonitor() : startMonitor({ reset: true })));
+$("btnClear").onclick = () => term.clear();
+$("btnSaveLog").onclick = () => {
+  const buf = term.buffer.active;
+  const lines = [];
+  for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/plain" }));
+  a.download = `${M.packageName}-${new Date().toISOString().replace(/[:.]/g, "-")}.log`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+
+if ("serial" in navigator) {
+  navigator.serial.addEventListener("disconnect", (ev) => {
+    if (ev.target === state.port && state.mode === "bootloader" && !state.busy) {
+      say("Device unplugged.", "warn");
+      state.transport = null; state.loader = null; state.mode = "idle"; state.chip = null;
+      updateUI();
+    }
+  });
+}
+
+// ======================================================================================
+// Start
+// ======================================================================================
+if (!("serial" in navigator)) {
+  showBanner("err", "This browser does not support Web Serial. Open this page in Chrome, Edge or another Chromium-based desktop browser.");
+} else if (!window.isSecureContext) {
+  showBanner("err", "Web Serial requires a secure context: open this file directly (file://), from localhost, or over HTTPS.");
+}
+say(`${M.title} — ${images.length} image(s), ${fmtSize(images.reduce((a, i) => a + i.size, 0))}`, "ok");
+say(`Target ${TARGET || "any"} · flash ${M.flashSize} ${M.flashMode} @ ${M.flashFreq}`, "dim");
+updateUI();
+state.imagesOk = await verifyImages();
+if (!state.imagesOk) {
+  showBanner("err", "One or more embedded images failed SHA-256 verification. This page may be corrupted; flashing is disabled.");
+  say("SHA-256 verification FAILED.", "err");
+} else {
+  say("All images passed SHA-256 verification. Click Connect or Flash firmware.", "dim");
+}
+updateUI();
+</script>
+</body>
+</html>

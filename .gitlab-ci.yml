@@ -1,0 +1,118 @@
+# GitLab CI for esptoolgen: check, test, then build release binaries for
+# Linux x86_64, Linux arm64 and macOS arm64 (Apple Silicon).
+#
+# Runs on every branch push, merge request and tag. When a branch has an open
+# MR, only the MR pipeline runs, so the same commit isn't built twice.
+
+image: rust:1.95
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+stages:
+  - check
+  - build
+
+variables:
+  # Keep cargo's download cache inside the project dir so GitLab can cache it.
+  CARGO_HOME: "$CI_PROJECT_DIR/.cargo-home"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+default:
+  # Rebuilt from scratch whenever Cargo.lock changes.
+  cache:
+    key:
+      files:
+        - Cargo.lock
+    paths:
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+      - .cargo-home/git/db/
+      - target/
+  before_script:
+    - rustc --version && cargo --version
+
+fmt:
+  stage: check
+  cache: []          # needs no dependencies
+  script:
+    - rustup component add rustfmt
+    - cargo fmt --check
+
+clippy:
+  stage: check
+  script:
+    - rustup component add clippy
+    - cargo clippy --locked --all-targets -- -D warnings
+
+test:
+  stage: check
+  script:
+    - cargo test --locked
+
+# Native build on the runner: Linux x86_64 (needs glibc 2.34+).
+build:linux-x86_64:
+  stage: build
+  script:
+    - cargo build --release --locked
+    - mkdir -p dist
+    - cp target/release/esptoolgen dist/esptoolgen-x86_64-linux
+    - ./dist/esptoolgen-x86_64-linux --version
+    - cd dist && sha256sum esptoolgen-x86_64-linux > esptoolgen-x86_64-linux.sha256
+  artifacts:
+    name: "esptoolgen-x86_64-linux-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}"
+    paths:
+      - dist/
+
+# Cross builds on the same x86_64 runner, using Zig as the C compiler and linker
+# (cargo-zigbuild). The only C code is ring; TLS roots come from webpki-roots,
+# so the macOS build needs no Apple SDK or frameworks. Zig ad-hoc signs the
+# macOS binary, which Apple Silicon requires before it will run anything.
+build:cross:
+  stage: build
+  parallel:
+    matrix:
+      - TARGET: aarch64-unknown-linux-gnu   # needs glibc 2.30+
+        ARTIFACT: esptoolgen-aarch64-linux
+      - TARGET: aarch64-apple-darwin
+        ARTIFACT: esptoolgen-aarch64-macos
+  variables:
+    ZIG_VERSION: "0.17.1"
+    CARGO_ZIGBUILD_VERSION: "0.24.1"
+    DEBIAN_FRONTEND: noninteractive
+  cache:
+    # Separate cache per target, and it also keeps the installed cargo-zigbuild.
+    key:
+      files:
+        - Cargo.lock
+      prefix: "cross-$TARGET"
+    paths:
+      - .cargo-home/bin/
+      - .cargo-home/.crates.toml
+      - .cargo-home/.crates2.json
+      - .cargo-home/registry/index/
+      - .cargo-home/registry/cache/
+      - .cargo-home/git/db/
+      - target/
+  script:
+    - export PATH="$CARGO_HOME/bin:$PATH"
+    - apt-get update -qq && apt-get install -y -qq python3-venv file
+    - python3 -m venv /opt/zig && /opt/zig/bin/pip install -q "ziglang==$ZIG_VERSION"
+    - export PATH="/opt/zig/bin:$PATH"
+    - cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+    - rustup target add "$TARGET"
+    - cargo zigbuild --release --locked --target "$TARGET"
+    - mkdir -p dist
+    - cp "target/$TARGET/release/esptoolgen" "dist/$ARTIFACT"
+    - file "dist/$ARTIFACT"
+    - cd dist && sha256sum "$ARTIFACT" > "$ARTIFACT.sha256"
+  artifacts:
+    name: "${ARTIFACT}-${CI_COMMIT_REF_SLUG}-${CI_COMMIT_SHORT_SHA}"
+    paths:
+      - dist/
