@@ -27,7 +27,10 @@ up to 4 folders deep in a folder, and anywhere in a zip. If there's more than
 one, it uses the least deeply nested.
 
 Everything listed under `flash_files` goes into the page: bootloader, partition
-table, app, otadata, and anything else. Chip type, flash settings and reset
+table, app, otadata, and anything else. Images are gzipped first and the
+browser unpacks them when the page opens, which makes the page about 40%
+smaller. Mostly empty images like filesystem partitions shrink to almost
+nothing. Use `--no-compress` to turn this off. Chip type, flash settings and reset
 modes come from the same file. The project name and version come from the app
 image itself.
 
@@ -35,7 +38,7 @@ image itself.
 
 - Connect: puts the chip into its bootloader. Warns you if it's the wrong chip.
 - Flash: checks every image's SHA-256, writes them, then has the chip check
-  them back (MD5). Can reset and open the serial monitor when it's done.
+  them back (MD5). Refuses to start if any image is corrupt. Can reset and open the serial monitor when it's done.
 - Erase: wipes the whole flash. Asks first.
 - Serial monitor: a terminal at the baud rate you pick. You can type into it
   and save the log. Reconnects by itself if the board drops off USB after a
@@ -57,6 +60,7 @@ on localhost.
 | `--chip` | from `flasher_args.json` | Force a chip type, e.g. `esp32s3` |
 | `--esptool-js`, `--xterm-js`, `--xterm-fit-js`, `--xterm-css` | jsDelivr URLs | Use a different URL, or a local file (local files always go inside the page) |
 | `--no-cache` | off | Download the libraries again instead of using the cache |
+| `--no-compress` | off | Store images uncompressed. Bigger page |
 
 ## Getting the binary
 

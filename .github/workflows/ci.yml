@@ -164,4 +164,7 @@ jobs:
           for f in from-dir.html from-zip.html; do
             test -s "$f"
             grep -q '"chip":"esp32s3"' "$f"
+            grep -q '"encoding":"gzip"' "$f"   # images are compressed by default
           done
+          "./$BIN" pkg -o raw.html --no-compress
+          ! grep -q '"encoding"' raw.html

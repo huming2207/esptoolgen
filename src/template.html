@@ -291,7 +291,29 @@ function md5(bytes) {
 }
 
 // Decode images and lay out the table.
-const images = M.images.map((img, i) => ({ ...img, data: undefined, idx: i, bytes: b64ToBytes(img.data), verified: null }));
+async function gunzip(bytes) {
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+/** base64 -> bytes, then unpack according to `encoding` (absent = stored raw). */
+async function decodeImage(img) {
+  const packed = b64ToBytes(img.data);
+  if (!img.encoding) return packed;
+  if (img.encoding === "gzip") return gunzip(packed);
+  throw new Error(`unknown encoding "${img.encoding}"`);
+}
+// A failed decode leaves the image empty and records why; verifyImages() then marks it bad.
+const images = await Promise.all(M.images.map(async (img, i) => {
+  let bytes, decodeError = null;
+  try {
+    bytes = await decodeImage(img);
+  } catch (e) {
+    bytes = new Uint8Array(0);
+    // Chrome reports a corrupt gzip stream as "TypeError: Failed to fetch"; say what it really is.
+    decodeError = `${img.encoding ? img.encoding + " decompression" : "base64 decoding"} failed (image data is corrupt): ${e.message || e}`;
+  }
+  return { ...img, data: undefined, idx: i, bytes, decodeError, verified: null };
+}));
 for (const img of M.images) delete img.data; // free the base64 copies
 $("images").innerHTML = images.map((img) => `
   <tr>
@@ -317,11 +339,14 @@ async function verifyImages() {
   let allOk = true;
   for (const img of images) {
     const got = toHexStr(await crypto.subtle.digest("SHA-256", img.bytes));
-    img.verified = got === img.sha256 && img.bytes.length === img.size;
+    img.verified = !img.decodeError && got === img.sha256 && img.bytes.length === img.size;
     allOk &&= img.verified;
     const el = $("ver" + img.idx);
     el.className = "badge " + (img.verified ? "ok" : "bad");
-    el.textContent = img.verified ? "✓ verified" : `✗ MISMATCH (${got.slice(0, 16)}…)`;
+    el.textContent = img.verified ? "✓ verified"
+      : img.decodeError ? "✗ DECODE FAILED"
+      : `✗ MISMATCH (${got.slice(0, 16)}…)`;
+    if (img.decodeError) el.title = img.decodeError;
   }
   return allOk;
 }

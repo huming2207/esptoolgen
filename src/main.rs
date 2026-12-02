@@ -6,12 +6,15 @@ mod assets;
 mod package;
 
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use base64::Engine as _;
 use clap::Parser;
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -77,6 +80,11 @@ struct Cli {
     /// Do not use or populate the download cache when bundling
     #[arg(long)]
     no_cache: bool,
+
+    /// Embed images as plain base64 instead of gzip + base64. By default the images
+    /// are gzipped and the page unpacks them with the browser's DecompressionStream
+    #[arg(long)]
+    no_compress: bool,
 }
 
 #[derive(Serialize)]
@@ -117,7 +125,14 @@ struct Image {
     size: usize,
     sha256: String,
     encrypted: bool,
+    /// How `data` is packed before base64: absent = raw bytes, "gzip" = gzipped.
+    /// `size` and `sha256` always describe the unpacked image.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encoding: Option<&'static str>,
     data: String,
+    /// Bytes stored in the page before base64 (for the log only).
+    #[serde(skip)]
+    packed_size: usize,
 }
 
 fn main() {
@@ -216,6 +231,12 @@ fn run() -> Result<()> {
         if app_info.is_none() && (role.as_deref() == Some("app") || role.is_none()) {
             app_info = parse_app_desc(&data);
         }
+        let (encoding, packed) = if cli.no_compress {
+            (None, data.clone())
+        } else {
+            let gz = gzip(&data).with_context(|| format!("compressing {path}"))?;
+            (Some("gzip"), gz)
+        };
         images.push(Image {
             role,
             path: path.to_owned(),
@@ -223,14 +244,20 @@ fn run() -> Result<()> {
             size: data.len(),
             sha256,
             encrypted,
-            data: b64.encode(&data),
+            encoding,
+            data: b64.encode(&packed),
+            packed_size: packed.len(),
         });
     }
     images.sort_by_key(|i| i.offset);
     check_overlaps(&images)?;
     for i in &images {
+        let packed = match i.encoding {
+            Some(enc) => format!("  ({enc} {} B)", i.packed_size),
+            None => String::new(),
+        };
         eprintln!(
-            "  0x{:08x}  {:>9} B  sha256 {}…  {}{}",
+            "  0x{:08x}  {:>9} B{packed}  sha256 {}…  {}{}",
             i.offset,
             i.size,
             &i.sha256[..16],
@@ -315,6 +342,13 @@ fn run() -> Result<()> {
         if cli.bundle { "inlined" } else { "from CDN" }
     );
     Ok(())
+}
+
+/// Gzip at maximum compression. The header has mtime 0, so output is reproducible.
+fn gzip(data: &[u8]) -> Result<Vec<u8>> {
+    let mut enc = GzEncoder::new(Vec::with_capacity(data.len() / 2), Compression::best());
+    enc.write_all(data)?;
+    Ok(enc.finish()?)
 }
 
 /// Look up `--flag value` in `write_flash_args`.
@@ -425,6 +459,21 @@ mod tests {
         assert_eq!(parse_offset("0x8000").unwrap(), 0x8000);
         assert_eq!(parse_offset("65536").unwrap(), 0x10000);
         assert!(parse_offset("zz").is_err());
+    }
+
+    #[test]
+    fn gzip_round_trip() {
+        use std::io::Read as _;
+        let data: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        let gz = gzip(&data).unwrap();
+        assert!(gz.len() < data.len());
+        assert_eq!(&gz[..2], &[0x1f, 0x8b]); // gzip magic, what DecompressionStream("gzip") expects
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(&gz[..])
+            .read_to_end(&mut out)
+            .unwrap();
+        assert_eq!(out, data);
+        assert_eq!(gzip(&data).unwrap(), gz, "output must be reproducible");
     }
 
     #[test]
